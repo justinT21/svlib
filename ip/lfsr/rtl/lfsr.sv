@@ -1,6 +1,7 @@
 module lfsr #(
-    parameter int unsigned LFSR_WIDTH = 31,
-    parameter int unsigned POLYNOMIAL = 31'h04C11DB7,  // Highest Bit is implicitly set by width
+    parameter int unsigned LFSR_WIDTH = 32,
+    // Highest Bit is implicitly set by width
+    parameter logic [LFSR_WIDTH-1:0] POLYNOMIAL = 32'h04C11DB7,
     parameter logic REVERSE = 1'b1,
     parameter int unsigned DATA_WIDTH = 8
 ) (
@@ -9,10 +10,11 @@ module lfsr #(
     output logic [LFSR_WIDTH-1:0] state_o
 );
   `include "formal_macros.svh"
-  `ASSERT_INIT(CheckPolyLowestOne_A, (POLYNOMIAL & 1) == 1)
+  `ASSERT_INIT(CheckPolyLowestOne_A, POLYNOMIAL[0] == 1)
 
-  typedef logic [DATA_WIDTH+LFSR_WIDTH-1:0] mask_table_t[LFSR_WIDTH];
-  typedef logic [DATA_WIDTH+LFSR_WIDTH-1:0] full_mask_table_t[DATA_WIDTH+LFSR_WIDTH];
+  typedef logic [DATA_WIDTH+LFSR_WIDTH-1:0] mask_vec_t;
+  typedef mask_vec_t mask_table_t[LFSR_WIDTH];
+  typedef mask_vec_t full_mask_table_t[DATA_WIDTH+LFSR_WIDTH];
 
   function automatic mask_table_t lfsr_mask_gen();
     // generates table of masks that represents the LFSR
@@ -25,23 +27,22 @@ module lfsr #(
     end
 
     for (int i = 0; i < DATA_WIDTH; i++) begin : main_gen
-      int unsigned local_poly = POLYNOMIAL;
+      mask_vec_t feedback;
+      feedback = local_table[LFSR_WIDTH-1] ^ local_table[DATA_WIDTH+LFSR_WIDTH-1];
 
       // xor polynomial bits
       for (int j = 0; j < LFSR_WIDTH - 1; j++) begin : xor_loop
-        if ((local_poly >>= 1) & 1) begin
-          local_table[j] ^= local_table[LFSR_WIDTH-1];
+        if (POLYNOMIAL[j+1]) begin
+          local_table[j] ^= feedback;
         end
       end
-      // xor new bit (lowest), should always be there
-      local_table[DATA_WIDTH+LFSR_WIDTH-1] ^= local_table[LFSR_WIDTH-1];
 
       // shift state
       for (int j = LFSR_WIDTH - 1; j > 0; j--) begin : shift_state_loop
         local_table[j] = local_table[j-1];
       end
       // shift in new bit
-      local_table[0] = local_table[DATA_WIDTH+LFSR_WIDTH-1];
+      local_table[0] = feedback;
       // shift data
       for (int j = DATA_WIDTH + LFSR_WIDTH - 1; j > LFSR_WIDTH; j--) begin : shift_data_loop
         local_table[j] = local_table[j-1];
@@ -54,10 +55,13 @@ module lfsr #(
       // reverse state and data in place and then reverse row order
       for (int i = 0; i < LFSR_WIDTH; i++) begin : reverse_loop
         int reversed_i = LFSR_WIDTH - 1 - i;
-        local_table[reversed_i] = {
-          {<<{temp_table[i][DATA_WIDTH+LFSR_WIDTH-1:LFSR_WIDTH]}},
-          {<<{temp_table[i][LFSR_WIDTH-1:0]}}
-        };
+
+        for (int b = 0; b < LFSR_WIDTH; b++) begin
+          local_table[reversed_i][b] = temp_table[i][LFSR_WIDTH-1-b];
+        end
+        for (int b = 0; b < DATA_WIDTH; b++) begin
+          local_table[reversed_i][LFSR_WIDTH+b] = temp_table[i][DATA_WIDTH+LFSR_WIDTH-1-b];
+        end
       end
     end
 
