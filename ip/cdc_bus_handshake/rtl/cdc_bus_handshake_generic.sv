@@ -36,42 +36,19 @@ module cdc_bus_handshake #(
       .q_o(sync_ack)
   );
 
-  typedef enum logic [1:0] {
-    SRC_IDLE,
-    SRC_WAIT_ACK,
-    SRC_WAIT_ACK_DROP
-  } src_state_t;
-  src_state_t src_state;
+  assign src_rcv_o = sync_ack;
 
   always_ff @(posedge src_clk_i or negedge src_rst_ni) begin
     if (!src_rst_ni) begin
-      src_state <= SRC_IDLE;
       req_out <= 1'b0;
-      src_rcv_o <= 1'b0;
       src_data_reg <= '0;
     end else begin
-      src_rcv_o <= 1'b0;
-      unique case (src_state)
-        SRC_IDLE: begin
-          if (src_send_i) begin
-            src_data_reg <= src_data_i;
-            req_out <= 1'b1;
-            src_state <= SRC_WAIT_ACK;
-          end
-        end
-        SRC_WAIT_ACK: begin
-          if (sync_ack) begin
-            req_out   <= 1'b0;
-            src_rcv_o <= 1'b1;
-            src_state <= SRC_WAIT_ACK_DROP;
-          end
-        end
-        SRC_WAIT_ACK_DROP: begin
-          if (!sync_ack) begin
-            src_state <= SRC_IDLE;
-          end
-        end
-      endcase
+      if (!req_out && src_send_i && !sync_ack) begin
+        src_data_reg <= src_data_i;
+        req_out <= 1'b1;
+      end else if (req_out && !src_send_i && sync_ack) begin
+        req_out <= 1'b0;
+      end
     end
   end
 

@@ -19,7 +19,8 @@ module cdc_freq_counter #(
       target_counter,
       target_ref_counter,
       target_ref_last_counter,
-      target_slowness_factor;
+      target_slowness_factor,
+      pending_slowness_factor;
 
   always_ff @(posedge ref_clk_i or negedge ref_rst_ni) begin : ref_counter_blk
     if (!ref_rst_ni) begin
@@ -29,25 +30,46 @@ module cdc_freq_counter #(
     end
   end
 
-  logic slowness_update_req;
+  logic slowness_update_req, slowness_update_rcv;
+  logic pending_update, first_window_done;
 
   always_ff @(posedge target_clk_i or negedge target_rst_n) begin : target_counter_blk
     if (!target_rst_n) begin
       target_counter <= '0;
       target_ref_last_counter <= '0;
       target_slowness_factor <= '0;
+      pending_slowness_factor <= '0;
+      pending_update <= 1'b0;
+      first_window_done <= 1'b0;
       slowness_update_req <= 1'b0;
     end else begin
       target_counter <= target_counter + 1'b1;
-      slowness_update_req <= 1'b0;
-      if (target_counter == (WINDOW_CYCLES + STAGES)) begin
-        target_slowness_factor <= (target_ref_counter - target_ref_last_counter) >> WindowBits;
-        target_ref_last_counter <= target_ref_counter;
-        target_counter <= STAGES + 1'b1;
+
+      // cdc bus handshake logic
+      if (slowness_update_req) begin
+        if (slowness_update_rcv) begin
+          slowness_update_req <= 1'b0;
+        end
+      end else if (!slowness_update_rcv && pending_update) begin
+        target_slowness_factor <= pending_slowness_factor;
         slowness_update_req <= 1'b1;
+        pending_update <= 1'b0;
+      end
+
+      if (target_counter == COUNTER_WIDTH'(WINDOW_CYCLES + STAGES)) begin
+        target_ref_last_counter <= target_ref_counter;
+        target_counter <= COUNTER_WIDTH'(STAGES + 1'b1);
+        first_window_done <= 1'b1;
+        if (first_window_done) begin
+          pending_update <= 1'b1;
+          pending_slowness_factor <= (target_ref_counter - target_ref_last_counter) >> WindowBits;
+        end
       end
     end
   end
+
+  logic slowness_dest_ready;
+  logic [COUNTER_WIDTH-1:0] slowness_dest_data;
 
   cdc_bus_handshake #(
       .STAGES(STAGES),
@@ -61,10 +83,18 @@ module cdc_freq_counter #(
       .dest_clk_i(ref_clk_i),
       .dest_rst_ni(ref_rst_ni),
       .dest_ack_i(1'b0),
-      .src_rcv_o(),
-      .dest_ready_o(),
-      .dest_data_o(slowness_factor)
+      .src_rcv_o(slowness_update_rcv),
+      .dest_ready_o(slowness_dest_ready),
+      .dest_data_o(slowness_dest_data)
   );
+
+  always_ff @(posedge ref_clk_i or negedge ref_rst_ni) begin : slowness_out
+    if (!ref_rst_ni) begin
+      slowness_factor <= '0;
+    end else if (slowness_dest_ready) begin
+      slowness_factor <= slowness_dest_data;
+    end
+  end
 
   cdc_gray_sync #(
       .STAGES(STAGES),

@@ -17,8 +17,8 @@ module cdc_bus_handshake #(
   xpm_cdc_handshake #(
       .DEST_EXT_HSK(DEST_EXT_HSK),
       .DEST_SYNC_FF(STAGES),
-      .INIT_SYNC_FF(0),
-      .SIM_ASSERT_CHK(0),
+      .INIT_SYNC_FF(1),
+      .SIM_ASSERT_CHK(1),
       .SRC_SYNC_FF(STAGES),
       .WIDTH(WIDTH)
   ) xpm_cdc_handshake_inst (
