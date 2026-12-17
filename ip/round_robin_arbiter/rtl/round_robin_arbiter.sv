@@ -78,57 +78,69 @@ module round_robin_arbiter #(
   `ASSERT_KNOWN(ValidKnown_A, valid_o)
   `ASSERT(HotOne_A, $onehot0(gnt_o))
 
-  `ASSERT(GntImpliesReady_A, |gnt_o |-> ready_i)
-  `ASSERT(GntImpliesValid_A, |gnt_o |-> valid_o)
-  `ASSERT(ReqReadyImplyGrant_A, |req_i && ready_i |-> |gnt_o)
-  `ASSERT(ReqImpliesValid_A, |req_i |-> valid_o)
-  `ASSERT(ReadyValidImplyGrant_A, ready_i && valid_o |-> |gnt_o)
-  `ASSERT(NoReadyValidNoGrant_A, !(ready_i || valid_o) |-> gnt_o == '0)
-  // checks that a grant index is higher than previous if one exists
-  `ASSERT(RoundRobin_A, ##1 valid_o && ready_i && $past(valid_o) && $past(ready_i)
-                        && |(req_i & ~($past(gnt_o) ^ ($past(gnt_o) - 1))) |-> gnt_o > $past(gnt_o))
+  `ASSERT_IMPLIES(GntImpliesReady_A, |gnt_o, ready_i)
+  `ASSERT_IMPLIES(GntImpliesValid_A, |gnt_o, valid_o)
+  `ASSERT_IMPLIES(ReqReadyImplyGrant_A, |req_i && ready_i, |gnt_o)
+  `ASSERT_IMPLIES(ReqImpliesValid_A, |req_i, valid_o)
+  `ASSERT_IMPLIES(ReadyValidImplyGrant_A, ready_i && valid_o, |gnt_o)
+  `ASSERT_IMPLIES(NoReadyValidNoGrant_A, !(ready_i || valid_o), gnt_o == '0)
+  // after a handshake, checks that a grant index is higher than previous if one exists
+  `ASSERT_NEXT(RoundRobin_A, valid_o && ready_i,
+               !(valid_o && ready_i && |(req_i & ~($past(gnt_o) ^ ($past(gnt_o) - 1))))
+               || gnt_o > $past(gnt_o))
 
-  `ASSUME(ReqStaysHighUntilGnt_M, |req_i && !ready_i |=> (req_i & $past(req_i)) == $past(req_i))
-  `ASSERT(LockGnt_A, |req_i && !ready_i |=> final_raw_grant == $past(final_raw_grant))
+  `ASSUME_NEXT(ReqStaysHighUntilGnt_M, |req_i && !ready_i, (req_i & $past(req_i)) == $past(req_i))
+  `ASSERT_NEXT(LockGnt_A, |req_i && !ready_i, final_raw_grant == $past(final_raw_grant))
+
+  // internal invariants, these let k-induction rule out unreachable lock and mask states
+  `ASSERT_IMPLIES(LockedGrantOneHot_A, is_locked, $onehot(locked_grant))
+  `ASSERT_IMPLIES(LockedGrantRequested_A, is_locked, (req_i & locked_grant) == locked_grant)
+  // mask is all ones above the last grant, so its inverse is contiguous ones from bit 0
+  `ASSERT(MaskContiguous_A, (~mask & (~mask + 1'b1)) == '0)
 
 `ifdef FORMAL
-  // symbolic variables
-  int unsigned k;
-  bit ReadyStable;
-  bit ReqStable;
+  `ASSUME_INIT(StartInReset_M, !rst_ni)
 
-  `ASSUME(KStable_M, ##1 $stable(k))
+  // symbolic variables
+  (* anyconst *) int unsigned k;
+  (* anyconst *) bit ReadyStable;
+  (* anyconst *) bit ReqStable;
+
+  `ASSUME_NEXT(KStable_M, 1'b1, $stable(k))
   `ASSUME(KInRange_M, k < N)
   // stability assumptions
-  `ASSUME(ReadyVarStable_M, ##1 $stable(ReadyStable))
-  `ASSUME(ReqVarStable_M, ##1 $stable(ReqStable))
-  `ASSUME(ReadyStable_M, ##1 !ReadyStable || $stable(ready_i))
-  `ASSUME(ReqStable_M, ##1 !ReqStable || $stable(req_i))
+  `ASSUME_NEXT(ReadyVarStable_M, 1'b1, $stable(ReadyStable))
+  `ASSUME_NEXT(ReqVarStable_M, 1'b1, $stable(ReqStable))
+  `ASSUME_NEXT(ReadyStable_M, 1'b1, !ReadyStable || $stable(ready_i))
+  `ASSUME_NEXT(ReqStable_M, 1'b1, !ReqStable || $stable(req_i))
 
-  `ASSUME(ReqStaysHighUntilGntFormal_M, req_i[k] && !gnt_o[k] |=> req_i[k])
+  `ASSUME_NEXT(ReqStaysHighUntilGntFormal_M, req_i[k] && !gnt_o[k], req_i[k])
 
   // Formal Assertions
-  `ASSERT(GntImpliesRequest_A, gnt_o[k] |-> req_i[k])
+  `ASSERT_IMPLIES(GntImpliesRequest_A, gnt_o[k], req_i[k])
 
-  `ASSERT(NoStarvation_A,
-          ReadyStable && ReqStable && ready_i && req_i[k] |-> s_eventually (gnt_o[k]))
+  `ASSERT_EVENTUALLY(NoStarvation_A, ReadyStable && ReqStable && ready_i && req_i[k], gnt_o[k])
 
-  for (genvar i = 1; i <= N; i++) begin : gen_fairness
-    int unsigned gnt_cnt;
-    `ASSERT(Fairness_A,
-            ReqStable && ReadyStable && ready_i && req_i[k] && $countones(
-                req_i
-            ) == i |-> ##i gnt_cnt == $past(
-                gnt_cnt, i
-            ) + 1)
+  // grants to k, wide enough to hold the at most N grants in a fairness window (wraps otherwise)
+  logic [$clog2(N+1)-1:0] gnt_cnt;
 
-    always_ff @(posedge clk_i or negedge rst_ni) begin : gnt_cnt_loop
-      if (!rst_ni) begin
-        gnt_cnt <= 0;
-      end else begin
-        gnt_cnt <= gnt_cnt + gnt_o[k];
-      end
+  always_ff @(posedge clk_i or negedge rst_ni) begin : gnt_cnt_loop
+    if (!rst_ni) begin
+      gnt_cnt <= '0;
+    end else begin
+      gnt_cnt <= gnt_cnt + gnt_o[k];
     end
   end
+
+  for (genvar i = 1; i <= N; i++) begin : gen_fairness
+    logic window_start;
+    assign window_start = ReqStable && ReadyStable && ready_i && req_i[k] && $countones(req_i) == i;
+
+    `ASSERT_DELAY(Fairness_A, window_start, gnt_cnt == $past(gnt_cnt, i) + 1'b1, i)
+    `COVER(FairnessWindow_C, window_start)
+  end
+
+  // sby does not flag vacuous antecedents, so cover that the lock and fairness cases are reachable
+  `COVER(LockHeld_C, is_locked && |req_i)
 `endif
 endmodule
