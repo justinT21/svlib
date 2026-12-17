@@ -1,0 +1,36 @@
+# SymbiYosys config, expanded by edalize (fusesoc target formal_sby)
+[tasks]
+prove
+cover
+pdr
+
+[options]
+{# k-induction only closes once it can see a whole fairness window (N cycles), so the depth
+   follows N. 8 is the RTL default when --N is not given #}
+{% set p = chparam.split() %}
+{% set n = (p[p.index("N") + 1] | int) if "N" in p else 8 %}
+prove: mode prove
+prove: depth {{n + 4}}
+cover: mode cover
+cover: depth 12
+pdr: mode prove
+
+[engines]
+prove: smtbmc yices
+cover: smtbmc yices
+pdr: abc pdr
+
+[script]
+{{"-formal"|gen_reads}}
+prep -top {{top_level}}
+# k indexed reads are $shiftx cells which are 'x out of range (k < N is assumed), aiger based
+# engines can't represent 'x
+techmap -map +/techmap.v t:$shiftx
+setundef -anyseq
+
+[files]
+{{files}}
+# copy include dirs to the same relative path so the -I flags from gen_reads resolve
+{% for flag in flags.split() if flag.startswith("-I") %}
+{{flag[2:]}} {{flag[2:]}}
+{% endfor %}

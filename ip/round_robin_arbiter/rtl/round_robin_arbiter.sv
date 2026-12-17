@@ -85,9 +85,8 @@ module round_robin_arbiter #(
   `ASSERT_IMPLIES(ReadyValidImplyGrant_A, ready_i && valid_o, |gnt_o)
   `ASSERT_IMPLIES(NoReadyValidNoGrant_A, !(ready_i || valid_o), gnt_o == '0)
   // after a handshake, checks that a grant index is higher than previous if one exists
-  `ASSERT_NEXT(RoundRobin_A, valid_o && ready_i,
-               !(valid_o && ready_i && |(req_i & ~($past(gnt_o) ^ ($past(gnt_o) - 1))))
-               || gnt_o > $past(gnt_o))
+  `ASSERT_NEXT(RoundRobin_A, valid_o && ready_i, !(valid_o && ready_i && |(req_i & ~($past(gnt_o)
+               ^ ($past(gnt_o) - 1)))) || gnt_o > $past(gnt_o))
 
   `ASSUME_NEXT(ReqStaysHighUntilGnt_M, |req_i && !ready_i, (req_i & $past(req_i)) == $past(req_i))
   `ASSERT_NEXT(LockGnt_A, |req_i && !ready_i, final_raw_grant == $past(final_raw_grant))

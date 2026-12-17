@@ -35,7 +35,7 @@
 // shifts antecedent matches along until they are __cycles old, reset clears pending matches to
 // match disable iff
 `define FORMAL_DELAY_CHECK(__kind, __name, __ante, __cons, __cycles, __clk, __rst) \
-  if () begin : __name \
+  if ((__cycles) == 0) begin : __name \
     always @(posedge __clk) if (!(__rst) && (__ante)) __kind (__cons); \
   end else begin :  __name\
     logic [(__cycles)-1:0] ante_q = '0; \

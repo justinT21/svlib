@@ -9,6 +9,17 @@ filesets:
     depend:
       - ">=justint:arbiter:fixed:1.0.0"
       - ">=justint:shared:includes:1.0.0"
+
+  formal_sby:
+    files:
+      - formal/round_robin_arbiter.sby.j2: { file_type: sbyConfigTemplate }
+
+parameters:
+  N:
+    datatype: int
+    paramtype: vlogparam
+    description: Number of requesters
+
 targets:
   default: &default
     filesets:
@@ -21,3 +32,29 @@ targets:
     flow_options:
       tool: icarus
       iverilog_options: ["-DFORMAL"]
+
+  # edalize runs sby with -d, which only allows one task per target. tools stays out of the anchor
+  # since fusesoc appends to inherited lists instead of replacing them
+  formal_sby_base: &formal_sby
+    <<: *default
+    default_tool: symbiyosys
+    filesets_append: [formal_sby]
+    parameters: [N]
+
+  formal_sby:
+    <<: *formal_sby
+    tools:
+      symbiyosys:
+        tasknames: [prove]
+
+  formal_sby_cover:
+    <<: *formal_sby
+    tools:
+      symbiyosys:
+        tasknames: [cover]
+
+  formal_sby_pdr:
+    <<: *formal_sby
+    tools:
+      symbiyosys:
+        tasknames: [pdr]
